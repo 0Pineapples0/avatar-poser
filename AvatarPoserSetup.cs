@@ -11,28 +11,39 @@ public static class AvatarPoserSetup
     const string Toggle = "PoseMode";
     const string Folder = "Assets/Posing";
 
+    const float Range = 2f;
+
     static readonly (string param, string muscle, float start)[] Joints =
     {
         ("LArmUp",      "Left Arm Down-Up",           -0.6f),
         ("LArmFront",   "Left Arm Front-Back",         0.3f),
         ("LArmTwist",   "Left Arm Twist In-Out",       0f),
         ("LElbow",      "Left Forearm Stretch",        1f),
+        ("LWrist",      "Left Hand Down-Up",           0f),
         ("RArmUp",      "Right Arm Down-Up",          -0.6f),
         ("RArmFront",   "Right Arm Front-Back",        0.3f),
         ("RArmTwist",   "Right Arm Twist In-Out",      0f),
         ("RElbow",      "Right Forearm Stretch",       1f),
+        ("RWrist",      "Right Hand Down-Up",          0f),
         ("LLegFront",   "Left Upper Leg Front-Back",   0.6f),
         ("LLegSide",    "Left Upper Leg In-Out",       0f),
         ("LKnee",       "Left Lower Leg Stretch",      1f),
+        ("LFootPitch",  "Left Foot Up-Down",          -0.5f),
+        ("LFootTwist",  "Left Foot Twist In-Out",      0f),
         ("RLegFront",   "Right Upper Leg Front-Back",  0.6f),
         ("RLegSide",    "Right Upper Leg In-Out",      0f),
         ("RKnee",       "Right Lower Leg Stretch",     1f),
-        ("LFootPitch",  "Left Foot Up-Down",          -0.5f),
-        ("LFootTwist",  "Left Foot Twist In-Out",      0f),
         ("RFootPitch",  "Right Foot Up-Down",         -0.5f),
         ("RFootTwist",  "Right Foot Twist In-Out",     0f),
+        ("SpineFront",  "Spine Front-Back",            0f),
+        ("SpineSide",   "Spine Left-Right",            0f),
+        ("SpineTwist",  "Spine Twist Left-Right",      0f),
+        ("HeadNod",     "Head Nod Down-Up",            0f),
+        ("HeadTurn",    "Head Turn Left-Right",        0f),
         ("Height",      "RootT.y",                     1f),
     };
+
+    static float Start(string muscle, float start) => muscle == "RootT.y" ? start : start / Range;
 
     [MenuItem("Tools/Avatar Poser Setup")]
     static void Run()
@@ -98,18 +109,15 @@ public static class AvatarPoserSetup
             root = BuildStates(controller);
         }
 
-        root.children = root.children
-            .Where(c => c.motion == null || c.motion.name != "FlatFeet").ToArray();
+        foreach (var child in root.children)
+            if (child.motion is BlendTree old) Object.DestroyImmediate(old, true);
+        root.children = new ChildMotion[0];
 
         foreach (var joint in Joints)
         {
-            if (controller.parameters.Any(p => p.name == joint.param)) continue;
-            controller.AddParameter(new AnimatorControllerParameter
-            {
-                name = joint.param,
-                type = AnimatorControllerParameterType.Float,
-                defaultFloat = joint.start
-            });
+            if (controller.parameters.All(p => p.name != joint.param))
+                controller.AddParameter(joint.param, AnimatorControllerParameterType.Float);
+
             var tree = NewTree(controller, joint.param, BlendTreeType.Simple1D);
             tree.blendParameter = joint.param;
             tree.useAutomaticThresholds = false;
@@ -121,6 +129,15 @@ public static class AvatarPoserSetup
             children[children.Length - 1].directBlendParameter = "One";
             root.children = children;
         }
+
+        var animatorParams = controller.parameters;
+        foreach (var p in animatorParams)
+            foreach (var joint in Joints)
+                if (p.name == joint.param) p.defaultFloat = Start(joint.muscle, joint.start);
+        controller.parameters = animatorParams;
+
+        LockMovement(controller, "Posing", true);
+        LockMovement(controller, "PosingOff", false);
         EditorUtility.SetDirty(root);
         SetHead(controller, "Posing", VRC_AnimatorTrackingControl.TrackingType.Animation);
         SetHead(controller, "PosingOff", VRC_AnimatorTrackingControl.TrackingType.Tracking);
@@ -131,7 +148,10 @@ public static class AvatarPoserSetup
             list.Add(Param(Toggle, VRCExpressionParameters.ValueType.Bool, 0f));
         foreach (var joint in Joints)
             if (!existing.Contains(joint.param))
-                list.Add(Param(joint.param, VRCExpressionParameters.ValueType.Float, joint.start));
+                list.Add(Param(joint.param, VRCExpressionParameters.ValueType.Float, 0f));
+        foreach (var p in list)
+            foreach (var joint in Joints)
+                if (p.name == joint.param) p.defaultValue = Start(joint.muscle, joint.start);
         parameters.parameters = list.ToArray();
         EditorUtility.SetDirty(parameters);
 
@@ -200,10 +220,16 @@ public static class AvatarPoserSetup
 
     static AnimationClip Clip(string name, string muscle, float value)
     {
-        var clip = new AnimationClip();
+        string path = $"{Folder}/{name}.anim";
+        var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(path);
+        if (clip == null)
+        {
+            clip = new AnimationClip();
+            AssetDatabase.CreateAsset(clip, path);
+        }
         bool height = muscle == "RootT.y";
         clip.SetCurve("", typeof(Animator), muscle,
-            AnimationCurve.Constant(0, 1, height ? Mathf.Lerp(0.1f, 1f, (value + 1f) / 2f) : value));
+            AnimationCurve.Constant(0, 1, height ? Mathf.Lerp(0.1f, 1f, (value + 1f) / 2f) : value * Range));
         if (height)
         {
             foreach (var axis in new[] { "x", "y", "z", "w" })
@@ -216,8 +242,7 @@ public static class AvatarPoserSetup
             settings.keepOriginalOrientation = true;
             AnimationUtility.SetAnimationClipSettings(clip, settings);
         }
-        AssetDatabase.CreateAsset(clip,
-            AssetDatabase.GenerateUniqueAssetPath($"{Folder}/{name}.anim"));
+        EditorUtility.SetDirty(clip);
         return clip;
     }
 
@@ -246,6 +271,16 @@ public static class AvatarPoserSetup
             control.trackingHead = type;
             EditorUtility.SetDirty(control);
         }
+    }
+
+    static void LockMovement(AnimatorController controller, string stateName, bool locked)
+    {
+        var state = Find(controller.layers[0].stateMachine, stateName);
+        if (state == null) return;
+        var control = state.behaviours.OfType<VRCAnimatorLocomotionControl>().FirstOrDefault();
+        if (control == null) control = state.AddStateMachineBehaviour<VRCAnimatorLocomotionControl>();
+        control.disableLocomotion = locked;
+        EditorUtility.SetDirty(control);
     }
 
     static AnimatorState Find(AnimatorStateMachine machine, string name)

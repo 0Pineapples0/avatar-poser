@@ -6,11 +6,12 @@ from pythonosc.udp_client import SimpleUDPClient
 SITE = "https://0pineapples0.github.io"
 
 PORT = 8765
-JOINTS = ("ArmUp", "ArmFront", "ArmTwist", "Elbow", "LegFront", "LegSide",
+JOINTS = ("ArmUp", "ArmFront", "ArmTwist", "Elbow", "Wrist", "LegFront", "LegSide",
           "Knee", "FootPitch", "FootTwist")
+CENTER = ("SpineFront", "SpineSide", "SpineTwist", "HeadNod", "HeadTurn", "Height", "PoseMode")
 ALLOWED = {f"/avatar/parameters/{side}{joint}" for side in "LR" for joint in JOINTS}
-ALLOWED |= {"/avatar/parameters/PoseMode", "/avatar/parameters/Height", "/input/Vertical",
-            "/input/Horizontal", "/input/LookHorizontal"}
+ALLOWED |= {f"/avatar/parameters/{name}" for name in CENTER}
+ALLOWED |= {"/input/Vertical", "/input/Horizontal", "/input/LookHorizontal"}
 
 vrc = SimpleUDPClient("127.0.0.1", 9000)
 
