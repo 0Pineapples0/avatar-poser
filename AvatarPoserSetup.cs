@@ -31,6 +31,7 @@ public static class AvatarPoserSetup
         ("LFootTwist",  "Left Foot Twist In-Out",      0f),
         ("RFootPitch",  "Right Foot Up-Down",         -0.5f),
         ("RFootTwist",  "Right Foot Twist In-Out",     0f),
+        ("Height",      "RootT.y",                     1f),
     };
 
     [MenuItem("Tools/Avatar Poser Setup")]
@@ -121,6 +122,8 @@ public static class AvatarPoserSetup
             root.children = children;
         }
         EditorUtility.SetDirty(root);
+        SetHead(controller, "Posing", VRC_AnimatorTrackingControl.TrackingType.Animation);
+        SetHead(controller, "PosingOff", VRC_AnimatorTrackingControl.TrackingType.Tracking);
         EditorUtility.SetDirty(controller);
 
         var list = parameters.parameters.ToList();
@@ -198,7 +201,21 @@ public static class AvatarPoserSetup
     static AnimationClip Clip(string name, string muscle, float value)
     {
         var clip = new AnimationClip();
-        clip.SetCurve("", typeof(Animator), muscle, AnimationCurve.Constant(0, 1, value));
+        bool height = muscle == "RootT.y";
+        clip.SetCurve("", typeof(Animator), muscle,
+            AnimationCurve.Constant(0, 1, height ? Mathf.Lerp(0.1f, 1f, (value + 1f) / 2f) : value));
+        if (height)
+        {
+            foreach (var axis in new[] { "x", "y", "z", "w" })
+                clip.SetCurve("", typeof(Animator), "RootQ." + axis,
+                    AnimationCurve.Constant(0, 1, axis == "w" ? 1f : 0f));
+            var settings = AnimationUtility.GetAnimationClipSettings(clip);
+            settings.loopBlendPositionY = true;
+            settings.keepOriginalPositionY = true;
+            settings.loopBlendOrientation = true;
+            settings.keepOriginalOrientation = true;
+            AnimationUtility.SetAnimationClipSettings(clip, settings);
+        }
         AssetDatabase.CreateAsset(clip,
             AssetDatabase.GenerateUniqueAssetPath($"{Folder}/{name}.anim"));
         return clip;
@@ -217,6 +234,18 @@ public static class AvatarPoserSetup
         control.trackingLeftFoot = type;
         control.trackingRightFoot = type;
         control.trackingHip = type;
+    }
+
+    static void SetHead(AnimatorController controller, string stateName,
+        VRC_AnimatorTrackingControl.TrackingType type)
+    {
+        var state = Find(controller.layers[0].stateMachine, stateName);
+        if (state == null) return;
+        foreach (var control in state.behaviours.OfType<VRCAnimatorTrackingControl>())
+        {
+            control.trackingHead = type;
+            EditorUtility.SetDirty(control);
+        }
     }
 
     static AnimatorState Find(AnimatorStateMachine machine, string name)

@@ -9,7 +9,7 @@ PORT = 8765
 JOINTS = ("ArmUp", "ArmFront", "ArmTwist", "Elbow", "LegFront", "LegSide",
           "Knee", "FootPitch", "FootTwist")
 ALLOWED = {f"/avatar/parameters/{side}{joint}" for side in "LR" for joint in JOINTS}
-ALLOWED |= {"/avatar/parameters/PoseMode", "/input/Vertical",
+ALLOWED |= {"/avatar/parameters/PoseMode", "/avatar/parameters/Height", "/input/Vertical",
             "/input/Horizontal", "/input/LookHorizontal"}
 
 vrc = SimpleUDPClient("127.0.0.1", 9000)
@@ -55,4 +55,4 @@ if __name__ == "__main__":
     finally:
         for name in ("Vertical", "Horizontal", "LookHorizontal"):
             vrc.send_message(f"/input/{name}", 0.0)
-        vrc.send_message("/avatar/parameters/PoseMode", False)
+        vrc.send_message("/avatar/parameters/PoseMode", "/avatar/parameters/Height", False)

@@ -6,7 +6,7 @@ https://0pineapples0.github.io/avatar-poser/
 
 ## Avatar setup
 
-You need a humanoid avatar with an Expressions Menu, a Parameters asset and 145 free synced bits. If you don't have a custom Action controller, import "AV3 Demo Assets" from the VRChat SDK samples first.
+You need a humanoid avatar with an Expressions Menu, a Parameters asset and 153 free synced bits. If you don't have a custom Action controller, import "AV3 Demo Assets" from the VRChat SDK samples first.
 
 Back up your project. Put AvatarPoserSetup.cs in Assets/Editor, select your avatar and run Tools > Avatar Poser Setup. Upload, then use OSC > Reset Config in game.
 

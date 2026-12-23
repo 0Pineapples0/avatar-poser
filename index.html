@@ -15,6 +15,7 @@
 </script></head><body>
 <div id="bar">
   <label><input type="checkbox" id="on"> Posing on</label>
+  <label>Body height <input type="range" id="height" min="-1" max="1" step="0.05" value="1"></label>
   <button id="reset">Reset</button>
   <button id="mirrorL">Copy left to right</button>
   <button id="mirrorR">Copy right to left</button>
@@ -38,6 +39,7 @@ const START = {ArmUp:-0.6, ArmFront:0.3, ArmTwist:0, Elbow:1, LegFront:0.6, LegS
                FootPitch:-0.5, FootTwist:0};
 const defaults = {};
 for (const s of ["L","R"]) for (const k in START) defaults[s+k] = START[k];
+defaults.Height = 1;
 const pose = {...defaults};
 
 const BRIDGE = "http://127.0.0.1:8765/osc";
@@ -78,6 +80,7 @@ addEventListener("resize", () => {
 scene.add(new THREE.HemisphereLight(0xffffff, 0x444455, 2.2));
 scene.add(new THREE.GridHelper(4, 16, 0x555566, 0x333344));
 
+const fig = new THREE.Group(); scene.add(fig);
 const flat = c => new THREE.MeshBasicMaterial({color:c});
 const BODY = flat(0xeeeeee), LEFT = flat(0x6fa8dc), RIGHT = flat(0xe08a8a);
 function stick(parent, from, to, mat) {
@@ -92,11 +95,11 @@ function dot(parent, at, radius, mat) {
   m.position.copy(at); parent.add(m);
 }
 const V = (x,y) => new THREE.Vector3(x,y,0);
-stick(scene, V(0,0.92), V(0,1.55), BODY);
-stick(scene, V(-0.22,1.43), V(0.22,1.43), BODY);
-stick(scene, V(-0.11,0.92), V(0.11,0.92), BODY);
-dot(scene, V(0,1.68), 0.12, BODY);
-dot(scene, new THREE.Vector3(0,1.68,-0.12), 0.03, flat(0x333333));
+stick(fig, V(0,0.92), V(0,1.55), BODY);
+stick(fig, V(-0.22,1.43), V(0.22,1.43), BODY);
+stick(fig, V(-0.11,0.92), V(0.11,0.92), BODY);
+dot(fig, V(0,1.68), 0.12, BODY);
+dot(fig, new THREE.Vector3(0,1.68,-0.12), 0.03, flat(0x333333));
 
 const handles = [];
 function handle(parent, position, side, joints) {
@@ -115,7 +118,7 @@ for (const [side, s, mat] of [["L",-1,LEFT], ["R",1,RIGHT]]) {
   const elbow = new THREE.Group(); elbow.position.set(s*0.30, 0, 0);
   const hip = new THREE.Group(); hip.position.set(s*0.11, 0.92, 0);
   const knee = new THREE.Group(); knee.position.set(0, -0.43, 0);
-  scene.add(shoulder, hip); shoulder.add(elbow); hip.add(knee);
+  fig.add(shoulder, hip); shoulder.add(elbow); hip.add(knee);
   for (const [group, dir, length] of [[shoulder,out,0.30], [elbow,out,0.30], [hip,down,0.43], [knee,down,0.45]]) {
     stick(group, V(0,0), dir.clone().multiplyScalar(length), mat);
     dot(group, V(0,0), 0.03, mat);
@@ -138,6 +141,8 @@ const X = new THREE.Vector3(1,0,0), Y = new THREE.Vector3(0,1,0), Z = new THREE.
 const q = (axis, deg) => new THREE.Quaternion().setFromAxisAngle(axis, rad(deg));
 
 function update() {
+  fig.position.y = -(1 - pose.Height)/2 * 0.83;
+  document.getElementById("height").value = pose.Height;
   for (const side in limbs) {
     const {s, shoulder, elbow, hip, knee, ankle} = limbs[side], p = k => pose[side+k];
     shoulder.quaternion
@@ -241,6 +246,7 @@ function mirror(from, to) {
   apply(Object.fromEntries(Object.keys(START).map(k => [to+k, pose[from+k]])));
 }
 $("on").onchange = () => { send("/avatar/parameters/PoseMode", $("on").checked); sendAll(); };
+$("height").oninput = e => { pose.Height = Number(e.target.value); update(); sendJoint("Height"); };
 $("reset").onclick = () => apply(defaults);
 $("mirrorL").onclick = () => mirror("L","R");
 $("mirrorR").onclick = () => mirror("R","L");
