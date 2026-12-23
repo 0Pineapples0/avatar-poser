@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Avatar Poser 3D</title>
+<style>
+  body { margin:0; overflow:hidden; background:#1c1e26; color:#eee; font:14px sans-serif }
+  #bar { position:fixed; top:10px; left:10px; right:10px; display:flex; gap:8px;
+         align-items:center; flex-wrap:wrap }
+  button { padding:5px 12px; cursor:pointer }
+  #help { position:fixed; bottom:10px; left:10px; line-height:1.6; opacity:.8 }
+</style>
+<script type="importmap">
+{"imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script></head><body>
+<div id="bar">
+  <label><input type="checkbox" id="on"> Posing on</label>
+  <button id="reset">Reset</button>
+  <button id="mirrorL">Copy left to right</button>
+  <button id="mirrorR">Copy right to left</button>
+  <button id="save">Save pose</button>
+  <button id="load">Load pose</button>
+  <input type="file" id="file" accept=".json" hidden>
+  <span id="status"></span>
+</div>
+<div id="help">
+  <b>Drag a yellow dot</b> (elbow, hand, knee, foot) to bend that limb<br>
+  <b>Drag a green dot</b> (toes) to angle a foot<br>
+  <b>Mouse wheel over an arm dot</b>: twist the arm<br>
+  <b>Drag empty space</b>: rotate view &nbsp; <b>Right-drag</b>: pan &nbsp; <b>Wheel</b>: zoom<br>
+  <b>W A S D</b>: walk your avatar &nbsp; <b>Q E</b>: turn it
+</div>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const START = {ArmUp:-0.6, ArmFront:0.3, ArmTwist:0, Elbow:1, LegFront:0.6, LegSide:0, Knee:1,
+               FootPitch:-0.5, FootTwist:0};
+const defaults = {};
+for (const s of ["L","R"]) for (const k in START) defaults[s+k] = START[k];
+const pose = {...defaults};
+
+const BRIDGE = "http://127.0.0.1:8765/osc";
+function status(ok) {
+  const el = document.getElementById("status");
+  el.textContent = ok ? "Helper connected" : "Helper not found: run bridge.py";
+  el.style.color = ok ? "#6fdc8c" : "#ff8080";
+}
+const queued = new Map();
+let busy = false;
+async function flush() {
+  if (busy) return;
+  busy = true;
+  while (queued.size) {
+    const batch = [...queued]; queued.clear();
+    try {
+      await fetch(BRIDGE, {method:"POST", headers:{"Content-Type":"application/json"},
+                           body:JSON.stringify(batch)}).then(r => { if (!r.ok) throw new Error(r.status); });
+      status(true);
+    } catch (e) { status(false); }
+  }
+  busy = false;
+}
+function send(address, value) { queued.set(address, value); flush(); }
+const sendJoint = n => send("/avatar/parameters/" + n, pose[n]);
+const sendAll = () => Object.keys(pose).forEach(sendJoint);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, innerWidth/innerHeight, 0.1, 50);
+camera.position.set(0, 1.3, 3.2);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+addEventListener("resize", () => {
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444455, 2.2));
+scene.add(new THREE.GridHelper(4, 16, 0x555566, 0x333344));
+
+const flat = c => new THREE.MeshBasicMaterial({color:c});
+const BODY = flat(0xeeeeee), LEFT = flat(0x6fa8dc), RIGHT = flat(0xe08a8a);
+function stick(parent, from, to, mat) {
+  const dir = to.clone().sub(from), length = dir.length();
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, length, 8), mat);
+  m.position.copy(from).addScaledVector(dir, 0.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), dir.normalize());
+  parent.add(m);
+}
+function dot(parent, at, radius, mat) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(radius, 16, 12), mat);
+  m.position.copy(at); parent.add(m);
+}
+const V = (x,y) => new THREE.Vector3(x,y,0);
+stick(scene, V(0,0.92), V(0,1.55), BODY);
+stick(scene, V(-0.22,1.43), V(0.22,1.43), BODY);
+stick(scene, V(-0.11,0.92), V(0.11,0.92), BODY);
+dot(scene, V(0,1.68), 0.12, BODY);
+dot(scene, new THREE.Vector3(0,1.68,-0.12), 0.03, flat(0x333333));
+
+const handles = [];
+function handle(parent, position, side, joints) {
+  const h = new THREE.Mesh(new THREE.SphereGeometry(0.055, 16, 12),
+    new THREE.MeshBasicMaterial({color:0xffd23f, depthTest:false}));
+  h.renderOrder = 1;
+  h.position.copy(position);
+  h.userData = {side, joints: joints.map(j => side + j)};
+  parent.add(h); handles.push(h);
+}
+
+const limbs = {};
+for (const [side, s, mat] of [["L",-1,LEFT], ["R",1,RIGHT]]) {
+  const out = new THREE.Vector3(s,0,0), down = new THREE.Vector3(0,-1,0);
+  const shoulder = new THREE.Group(); shoulder.position.set(s*0.22, 1.43, 0);
+  const elbow = new THREE.Group(); elbow.position.set(s*0.30, 0, 0);
+  const hip = new THREE.Group(); hip.position.set(s*0.11, 0.92, 0);
+  const knee = new THREE.Group(); knee.position.set(0, -0.43, 0);
+  scene.add(shoulder, hip); shoulder.add(elbow); hip.add(knee);
+  for (const [group, dir, length] of [[shoulder,out,0.30], [elbow,out,0.30], [hip,down,0.43], [knee,down,0.45]]) {
+    stick(group, V(0,0), dir.clone().multiplyScalar(length), mat);
+    dot(group, V(0,0), 0.03, mat);
+  }
+  handle(shoulder, elbow.position, side, ["ArmUp","ArmFront"]);
+  handle(elbow, new THREE.Vector3(s*0.30,0,0), side, ["ArmUp","ArmFront","Elbow"]);
+  handle(hip, knee.position, side, ["LegFront","LegSide"]);
+  handle(knee, new THREE.Vector3(0,-0.45,0), side, ["LegFront","LegSide","Knee"]);
+  const ankle = new THREE.Group(); ankle.position.set(0, -0.45, 0); knee.add(ankle);
+  const toe = new THREE.Vector3(0, 0, -0.2);
+  stick(ankle, V(0,0), toe, mat);
+  handle(ankle, toe, side, ["FootPitch","FootTwist"]);
+  handles[handles.length-1].material.color.set(0x6fdc8c);
+  limbs[side] = {s, shoulder, elbow, hip, knee, ankle};
+}
+
+const rad = THREE.MathUtils.degToRad;
+const range = (v, min, max) => v < 0 ? -v*min : v*max;
+const X = new THREE.Vector3(1,0,0), Y = new THREE.Vector3(0,1,0), Z = new THREE.Vector3(0,0,1);
+const q = (axis, deg) => new THREE.Quaternion().setFromAxisAngle(axis, rad(deg));
+
+function update() {
+  for (const side in limbs) {
+    const {s, shoulder, elbow, hip, knee, ankle} = limbs[side], p = k => pose[side+k];
+    shoulder.quaternion
+      .copy(q(Y, s*(30 - range(p("ArmFront"), -100, 100))))
+      .multiply(q(Z, s*(range(p("ArmUp"), -60, 100) - 40)))
+      .multiply(q(X, s*p("ArmTwist")*90));
+    elbow.quaternion.copy(q(Y, s*(1 - p("Elbow"))*80));
+    hip.quaternion
+      .copy(q(Z, s*p("LegSide")*60))
+      .multiply(q(X, 30 - range(p("LegFront"), -90, 50)));
+    knee.quaternion.copy(q(X, -(1 - p("Knee"))*80));
+    ankle.quaternion
+      .copy(q(Y, -s*p("FootTwist")*30))
+      .multiply(q(X, (START.FootPitch - p("FootPitch"))*50));
+  }
+  scene.updateMatrixWorld(true);
+}
+
+function solve(h, target) {
+  const before = {...pose};
+  const at = new THREE.Vector3();
+  const error = () => {
+    update(); h.getWorldPosition(at);
+    let e = at.distanceToSquared(target);
+    for (const j of h.userData.joints) e += 0.0004 * (pose[j] - before[j])**2;
+    return e;
+  };
+  let best = error();
+  for (let step = 0.25; step > 0.004; step /= 2) {
+    for (let pass = 0; pass < 6; pass++) {
+      for (const j of h.userData.joints) {
+        for (const d of [step, -step]) {
+          const old = pose[j];
+          pose[j] = THREE.MathUtils.clamp(old + d, -1, 1);
+          const e = error();
+          if (e < best) best = e; else pose[j] = old;
+        }
+      }
+    }
+  }
+  update();
+  h.userData.joints.forEach(sendJoint);
+}
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1, 0); controls.update();
+
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+const plane = new THREE.Plane(), point = new THREE.Vector3();
+let held = null;
+function pick(e) {
+  mouse.set(e.clientX/innerWidth*2 - 1, -e.clientY/innerHeight*2 + 1);
+  ray.setFromCamera(mouse, camera);
+  return ray.intersectObjects(handles)[0]?.object;
+}
+addEventListener("pointerdown", e => {
+  if (e.target !== renderer.domElement || e.button !== 0) return;
+  held = pick(e);
+  if (!held) return;
+  controls.enabled = false;
+  held.getWorldPosition(point);
+  plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), point);
+}, true);
+addEventListener("pointermove", e => {
+  if (!held) return;
+  pick(e);
+  if (ray.ray.intersectPlane(plane, point)) solve(held, point);
+});
+addEventListener("pointerup", () => { held = null; controls.enabled = true; });
+addEventListener("wheel", e => {
+  if (e.target !== renderer.domElement) return;
+  const h = pick(e);
+  if (!h || !h.userData.joints.some(j => j.includes("Arm"))) return;
+  e.preventDefault(); e.stopPropagation();
+  const j = h.userData.side + "ArmTwist";
+  pose[j] = THREE.MathUtils.clamp(pose[j] - Math.sign(e.deltaY)*0.1, -1, 1);
+  update(); sendJoint(j);
+}, {capture:true, passive:false});
+
+const keys = new Set();
+function drive() {
+  const axis = (a, b) => (keys.has(a) ? 1 : 0) - (keys.has(b) ? 1 : 0);
+  send("/input/Vertical", axis("KeyW","KeyS"));
+  send("/input/Horizontal", axis("KeyD","KeyA"));
+  send("/input/LookHorizontal", axis("KeyE","KeyQ")*0.6);
+}
+const MOVE = ["KeyW","KeyA","KeyS","KeyD","KeyQ","KeyE"];
+addEventListener("keydown", e => {
+  if (MOVE.includes(e.code) && !e.repeat && !e.ctrlKey) { keys.add(e.code); drive(); }
+});
+addEventListener("keyup", e => { if (keys.delete(e.code)) drive(); });
+addEventListener("blur", () => { keys.clear(); drive(); });
+
+const $ = id => document.getElementById(id);
+function apply(values) {
+  for (const k in pose)
+    if (Number.isFinite(values[k])) pose[k] = THREE.MathUtils.clamp(values[k], -1, 1);
+  update(); sendAll();
+}
+function mirror(from, to) {
+  apply(Object.fromEntries(Object.keys(START).map(k => [to+k, pose[from+k]])));
+}
+$("on").onchange = () => { send("/avatar/parameters/PoseMode", $("on").checked); sendAll(); };
+$("reset").onclick = () => apply(defaults);
+$("mirrorL").onclick = () => mirror("L","R");
+$("mirrorR").onclick = () => mirror("R","L");
+$("save").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(pose, null, 2)]));
+  a.download = "pose.json"; a.click();
+};
+$("load").onclick = () => $("file").click();
+$("file").onchange = async e => {
+  const f = e.target.files[0];
+  if (f) apply(JSON.parse(await f.text()));
+  e.target.value = "";
+};
+
+update();
+send("/input/Vertical", 0);
+renderer.setAnimationLoop(() => renderer.render(scene, camera));
+</script></body></html>
